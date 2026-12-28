@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { authClient } from "@/lib/auth-client";
 import { Logo } from "./logo";
 import { MenuIcon, SearchIcon, XIcon } from "./icons";
 
@@ -9,7 +11,7 @@ const navLinks: readonly { readonly href: string; readonly label: string }[] = [
   { href: "/#categories", label: "Categories" },
   { href: "/#listings", label: "Featured" },
   { href: "/#how-it-works", label: "How it works" },
-  { href: "/#sell", label: "Sell on Bechedaw" },
+  { href: "/sell", label: "Sell on Bechedaw" },
 ];
 
 type SearchFormProps = {
@@ -31,6 +33,113 @@ function SearchForm({ className }: SearchFormProps) {
         Search
       </button>
     </form>
+  );
+}
+
+type AuthAreaProps = {
+  readonly isMenuOpen?: boolean;
+  readonly onNavigate?: () => void;
+};
+
+/**
+ * Login/Register for visitors, Sell/Dashboard + Sign out for members.
+ * While the session query is pending we render a same-size placeholder so
+ * SSR markup and the first client render agree (no hydration mismatch).
+ */
+function AuthArea({ isMenuOpen, onNavigate }: AuthAreaProps) {
+  const router = useRouter();
+  const { data, isPending } = authClient.useSession();
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  if (isPending) {
+    // Matches the eventual button pair's footprint closely enough.
+    return <div aria-hidden="true" className="h-9 w-40 animate-pulse rounded-full bg-zinc-100" />;
+  }
+
+  if (!data) {
+    return (
+      <>
+        <Link
+          href="/login"
+          onClick={onNavigate}
+          className={
+            isMenuOpen
+              ? "inline-flex h-11 items-center justify-center rounded-full border border-zinc-200 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
+              : "inline-flex items-center rounded-full px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-900"
+          }
+        >
+          Login
+        </Link>
+        <Link
+          href="/register"
+          onClick={onNavigate}
+          className={
+            isMenuOpen
+              ? "inline-flex h-11 items-center justify-center rounded-full bg-emerald-600 text-sm font-medium text-white transition hover:bg-emerald-700"
+              : "inline-flex items-center rounded-full bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-emerald-700"
+          }
+        >
+          Register
+        </Link>
+      </>
+    );
+  }
+
+  const role = data.user.role ?? "buyer";
+  const sellHref = role === "seller" || role === "admin" ? "/sell/dashboard" : "/sell";
+  const sellLabel = role === "buyer" ? "Sell" : "Dashboard";
+
+  async function handleSignOut() {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    try {
+      await authClient.signOut();
+      router.push("/");
+      router.refresh();
+    } finally {
+      setIsSigningOut(false);
+    }
+  }
+
+  if (isMenuOpen) {
+    return (
+      <>
+        <Link
+          href={sellHref}
+          onClick={onNavigate}
+          className="inline-flex h-11 items-center justify-center rounded-full bg-emerald-600 text-sm font-medium text-white transition hover:bg-emerald-700"
+        >
+          {sellLabel}
+        </Link>
+        <button
+          type="button"
+          onClick={handleSignOut}
+          disabled={isSigningOut}
+          className="inline-flex h-11 items-center justify-center rounded-full border border-zinc-200 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-60"
+        >
+          {isSigningOut ? "Signing out…" : "Sign out"}
+        </button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Link
+        href={sellHref}
+        className="inline-flex items-center rounded-full px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-900"
+      >
+        {sellLabel}
+      </Link>
+      <button
+        type="button"
+        onClick={handleSignOut}
+        disabled={isSigningOut}
+        className="inline-flex items-center rounded-full border border-zinc-200 px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 disabled:opacity-60"
+      >
+        {isSigningOut ? "Signing out…" : "Sign out"}
+      </button>
+    </>
   );
 }
 
@@ -61,18 +170,7 @@ export function Header() {
         <SearchForm className="hidden flex-1 md:flex lg:max-w-md" />
 
         <div className="ml-auto hidden items-center gap-2 sm:flex">
-          <Link
-            href="/login"
-            className="inline-flex items-center rounded-full px-3.5 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-900"
-          >
-            Login
-          </Link>
-          <Link
-            href="/register"
-            className="inline-flex items-center rounded-full bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-emerald-700"
-          >
-            Register
-          </Link>
+          <AuthArea />
         </div>
 
         <button
@@ -103,20 +201,7 @@ export function Header() {
             ))}
           </nav>
           <div className="mt-4 flex flex-col gap-2 border-t border-zinc-100 pt-4">
-            <Link
-              href="/login"
-              onClick={closeMenu}
-              className="inline-flex h-11 items-center justify-center rounded-full border border-zinc-200 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
-            >
-              Login
-            </Link>
-            <Link
-              href="/register"
-              onClick={closeMenu}
-              className="inline-flex h-11 items-center justify-center rounded-full bg-emerald-600 text-sm font-medium text-white transition hover:bg-emerald-700"
-            >
-              Register
-            </Link>
+            <AuthArea isMenuOpen onNavigate={closeMenu} />
           </div>
         </div>
       )}

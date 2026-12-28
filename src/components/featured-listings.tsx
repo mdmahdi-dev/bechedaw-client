@@ -46,7 +46,7 @@ export function FeaturedListings() {
             </p>
           </div>
           <Link
-            href="/register"
+            href="/sell"
             className="inline-flex h-12 shrink-0 items-center justify-center rounded-full bg-white px-8 text-sm font-semibold text-emerald-700 shadow-sm transition hover:bg-emerald-50"
           >
             Start selling
