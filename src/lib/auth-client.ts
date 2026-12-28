@@ -24,6 +24,8 @@ export const authClient = createAuthClient({
       user: {
         role: {
           type: ["buyer", "seller", "admin"],
+          required: false,
+          input: false,
         },
       },
     }),
