@@ -18,7 +18,7 @@ type SearchFormProps = {
 
 function SearchForm({ className }: SearchFormProps) {
   return (
-    <form action="/" method="get" className={`relative ${className ?? ""}`}>
+    <form action="/listings" method="get" className={`relative ${className ?? ""}`}>
       <SearchIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
       <input
         type="search"
