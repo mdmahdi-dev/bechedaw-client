@@ -109,6 +109,21 @@ export function formatPrice(price: number): string {
   return priceFormatter.format(price);
 }
 
+/**
+ * "Dec 28, 2026" — formatted in UTC so server render and hydration always
+ * agree regardless of the client's timezone.
+ */
+export function formatDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;

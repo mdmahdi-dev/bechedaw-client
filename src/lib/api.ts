@@ -98,20 +98,8 @@ function buildQuery(params: BrowseParams): URLSearchParams {
   return query;
 }
 
-/**
- * Fetches one page of approved listings.
- *
- * `limit` is the desired page size — one extra row is requested from the
- * API internally, because the endpoint reports no total count and the
- * extra row is the only "has more" signal. The returned array never
- * exceeds `limit` rows.
- */
-export async function fetchListings(
-  params: BrowseParams,
-  signal?: AbortSignal
-): Promise<BrowseResult> {
-  const url = `${API_BASE}/api/listings?${buildQuery({ ...params, limit: params.limit + 1 }).toString()}`;
-
+/** Performs a GET and parses the JSON body, translating failures into ApiError. */
+async function requestJson(url: string, signal?: AbortSignal): Promise<unknown> {
   let response: Response;
   try {
     response = await fetch(url, {
@@ -141,7 +129,24 @@ export async function fetchListings(
     throw new ApiError(response.status, message);
   }
 
-  const body: unknown = await response.json();
+  return response.json();
+}
+
+/**
+ * Fetches one page of approved listings.
+ *
+ * `limit` is the desired page size — one extra row is requested from the
+ * API internally, because the endpoint reports no total count and the
+ * extra row is the only "has more" signal. The returned array never
+ * exceeds `limit` rows.
+ */
+export async function fetchListings(
+  params: BrowseParams,
+  signal?: AbortSignal
+): Promise<BrowseResult> {
+  const url = `${API_BASE}/api/listings?${buildQuery({ ...params, limit: params.limit + 1 }).toString()}`;
+  const body = await requestJson(url, signal);
+
   if (
     typeof body !== "object" ||
     body === null ||
@@ -157,4 +162,27 @@ export async function fetchListings(
     listings: hasMore ? listings.slice(0, params.limit) : listings,
     hasMore,
   };
+}
+
+/**
+ * Fetches a single approved listing by id.
+ *
+ * The API answers 400 for a malformed id and 404 for anything that is
+ * missing or not approved — both surface as ApiError so callers can map
+ * them to a not-found state.
+ */
+export async function fetchListing(id: string, signal?: AbortSignal): Promise<Listing> {
+  const url = `${API_BASE}/api/listings/${encodeURIComponent(id)}`;
+  const body = await requestJson(url, signal);
+
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    typeof (body as { listing?: unknown }).listing !== "object" ||
+    (body as { listing: unknown }).listing === null
+  ) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return (body as { listing: Listing }).listing;
 }
