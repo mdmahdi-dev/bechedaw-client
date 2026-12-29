@@ -3,7 +3,8 @@
  *
  * Covers the public browse endpoints (`GET /api/listings*`), the
  * authenticated seller workflow (me, seller applications, listing CRUD),
- * and the admin moderation surface (queues, approve/reject, statistics).
+ * the admin moderation surface (queues, approve/reject, statistics), and
+ * the public AI assistant (`POST /api/assistant`).
  * Every request sends `credentials: "include"` so the better-auth session
  * cookie travels cross-origin (localhost:3000 → localhost:5000).
  *
@@ -684,5 +685,123 @@ export async function fetchAdminStats(signal?: AbortSignal): Promise<AdminStats>
     applications: asCountRecord(stats.applications, MODERATION_STATUSES),
     listings: asCountRecord(stats.listings, MODERATION_STATUSES),
     users: asCountRecord(stats.users, ACCOUNT_ROLES),
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * AI assistant
+ * ------------------------------------------------------------------ */
+
+/** Longest message the assistant accepts — mirrors the backend's cap. */
+export const MAX_ASSISTANT_MESSAGE_LENGTH = 1000;
+
+/**
+ * The subset of an approved listing the assistant may return (the server's
+ * `GroundedListing`): no images, seller, status or review trail, because
+ * the assistant only answers text questions.
+ */
+export type AssistantListing = {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly category: ListingCategory;
+  readonly price: number;
+  readonly condition: ListingCondition;
+  readonly location: string;
+};
+
+/** Successful `POST /api/assistant` payload. */
+export type AssistantResult = {
+  readonly reply: string;
+  readonly listings: readonly AssistantListing[];
+};
+
+/** User-facing description of a failed assistant request. */
+export type AssistantFailure = {
+  readonly message: string;
+  /** Whether re-sending the same message could plausibly succeed. */
+  readonly retryable: boolean;
+};
+
+/**
+ * Used only when an error response arrived without a JSON body (a proxy
+ * error page, for example) — the API's own `message` is always preferred.
+ */
+const ASSISTANT_FALLBACK_MESSAGES: Readonly<Record<number, string>> = {
+  400: "Your message could not be sent. Please rephrase it and try again.",
+  413: "Your message is too long. Please shorten it and try again.",
+  429: "You are sending messages too quickly. Please wait a moment and try again.",
+  500: "Something went wrong on the server. Please try again.",
+  502: "The assistant is temporarily unavailable. Please try again later.",
+  503: "The AI assistant is not configured on this server.",
+  504: "The assistant took too long to respond. Please try again.",
+};
+
+/** Prefix `requestJson` uses when an error body could not be parsed. */
+const GENERIC_STATUS_PREFIX = "The server responded with status ";
+
+/**
+ * `POST /api/assistant` — asks the Gemini-backed assistant, which answers
+ * strictly from approved listings. Public by design (no session cookie) and
+ * rate limited server-side, so a 429 is an expected, retryable outcome.
+ */
+export async function askAssistant(
+  message: string,
+  signal?: AbortSignal
+): Promise<AssistantResult> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/assistant`, {
+      method: "POST",
+      body: { message },
+      signal,
+    })
+  );
+
+  const rawListings: unknown = body.listings;
+  if (typeof body.reply !== "string" || !Array.isArray(rawListings)) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  // The reply is the point of the request: a malformed row is dropped
+  // rather than failing the whole answer.
+  const listings = (rawListings as unknown[]).filter(isAssistantListing);
+
+  return { reply: body.reply, listings };
+}
+
+/** Type guard for one listing row inside an assistant payload. */
+function isAssistantListing(value: unknown): value is AssistantListing {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.title === "string" &&
+    typeof record.description === "string" &&
+    typeof record.category === "string" &&
+    typeof record.price === "number" &&
+    typeof record.condition === "string" &&
+    typeof record.location === "string"
+  );
+}
+
+/**
+ * Turns any `askAssistant` rejection into copy the chat can show, plus
+ * whether retrying makes sense. Network failures (status 0), 429 and 5xx
+ * are retryable; client errors (400/413) are not — the message itself
+ * has to change first.
+ */
+export function describeAssistantFailure(reason: unknown): AssistantFailure {
+  if (!(reason instanceof ApiError)) {
+    return { message: "Something went wrong. Please try again.", retryable: true };
+  }
+
+  const message = reason.message.startsWith(GENERIC_STATUS_PREFIX)
+    ? (ASSISTANT_FALLBACK_MESSAGES[reason.status] ??
+      "Something went wrong. Please try again.")
+    : reason.message;
+
+  return {
+    message,
+    retryable: reason.status === 0 || reason.status === 429 || reason.status >= 500,
   };
 }
