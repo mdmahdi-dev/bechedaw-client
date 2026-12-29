@@ -1,8 +1,9 @@
 /**
  * Client for the Bechedaw API.
  *
- * Covers the public browse endpoints (`GET /api/listings*`) and the
- * authenticated seller workflow (me, seller applications, listing CRUD).
+ * Covers the public browse endpoints (`GET /api/listings*`), the
+ * authenticated seller workflow (me, seller applications, listing CRUD),
+ * and the admin moderation surface (queues, approve/reject, statistics).
  * Every request sends `credentials: "include"` so the better-auth session
  * cookie travels cross-origin (localhost:3000 → localhost:5000).
  *
@@ -337,6 +338,116 @@ export async function fetchMySellerApplications(
 }
 
 /* ------------------------------------------------------------------ *
+ * Admin — seller applications
+ * ------------------------------------------------------------------ */
+
+/** One page of rows plus whether another page exists after it. */
+export type Page<T> = {
+  readonly items: readonly T[];
+  readonly hasMore: boolean;
+};
+
+/**
+ * Reads one page out of an admin list response. The caller has already
+ * probed `limit + 1` rows in the URL — the API reports no total count, so
+ * the extra row is the only "has more" signal.
+ */
+async function fetchPaged<T>(
+  url: string,
+  arrayKey: "listings" | "applications",
+  limit: number,
+  signal?: AbortSignal
+): Promise<Page<T>> {
+  const body = expectSuccess(await requestJson(url, { signal }));
+  const rows = body[arrayKey];
+
+  if (!Array.isArray(rows)) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  const items = rows as T[];
+  const hasMore = items.length > limit;
+
+  return { items: hasMore ? items.slice(0, limit) : items, hasMore };
+}
+
+export type AdminApplicationsQuery = {
+  /** Empty string (or omitted) returns every status. */
+  readonly status?: SellerApplicationStatus | "";
+  /** Rows per page; one extra row is probed internally to detect a next page. */
+  readonly limit: number;
+  readonly skip: number;
+};
+
+/**
+ * `GET /api/seller-applications` — the admin review queue, newest first.
+ * The server answers 401 without a session and 403 for non-admins.
+ */
+export async function fetchAdminSellerApplications(
+  query: AdminApplicationsQuery,
+  signal?: AbortSignal
+): Promise<Page<SellerApplication>> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  // The API caps `limit` at 100 — a 100-row page can't probe further.
+  params.set("limit", String(Math.min(query.limit + 1, 100)));
+  params.set("skip", String(query.skip));
+
+  return fetchPaged<SellerApplication>(
+    `${API_BASE}/api/seller-applications?${params.toString()}`,
+    "applications",
+    query.limit,
+    signal
+  );
+}
+
+/**
+ * `POST /api/seller-applications/:id/approve` — atomically `pending →
+ * approved` and promotes the applicant to the seller role. A second attempt
+ * answers 409.
+ */
+export async function approveSellerApplication(
+  id: string,
+  reviewNote?: string
+): Promise<SellerApplication> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/seller-applications/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+      body: { reviewNote: reviewNote ?? null },
+    })
+  );
+
+  if (typeof body.application !== "object" || body.application === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return body.application as SellerApplication;
+}
+
+/**
+ * `POST /api/seller-applications/:id/reject` — atomically `pending →
+ * rejected`. The note is stored on the review trail and shown to the
+ * applicant; a second attempt answers 409.
+ */
+export async function rejectSellerApplication(
+  id: string,
+  reviewNote?: string
+): Promise<SellerApplication> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/seller-applications/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: { reviewNote: reviewNote ?? null },
+    })
+  );
+
+  if (typeof body.application !== "object" || body.application === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return body.application as SellerApplication;
+}
+
+/* ------------------------------------------------------------------ *
  * Seller listing management
  * ------------------------------------------------------------------ */
 
@@ -416,4 +527,162 @@ export async function deleteListing(id: string): Promise<void> {
   await requestJson(`${API_BASE}/api/listings/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
+}
+
+/* ------------------------------------------------------------------ *
+ * Admin — listing moderation
+ * ------------------------------------------------------------------ */
+
+export type AdminListingsQuery = {
+  /** Empty string (or omitted) defaults to the moderation queue (`pending`). */
+  readonly status?: ListingStatus | "";
+  /** Rows per page; one extra row is probed internally to detect a next page. */
+  readonly limit: number;
+  readonly skip: number;
+};
+
+/**
+ * `GET /api/listings/admin` — the moderation queue (or any status filter),
+ * newest first, review trail included. The server answers 401 without a
+ * session and 403 for non-admins.
+ */
+export async function fetchAdminListings(
+  query: AdminListingsQuery,
+  signal?: AbortSignal
+): Promise<Page<Listing>> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  // The API caps `limit` at 100 — a 100-row page can't probe further.
+  params.set("limit", String(Math.min(query.limit + 1, 100)));
+  params.set("skip", String(query.skip));
+
+  return fetchPaged<Listing>(
+    `${API_BASE}/api/listings/admin?${params.toString()}`,
+    "listings",
+    query.limit,
+    signal
+  );
+}
+
+export type ReviewListingInput = {
+  /** Optional note stored on the listing's review trail (max 1000 chars). */
+  readonly reviewNote?: string;
+  /**
+   * The `updatedAt` the admin actually reviewed. When set, the API answers
+   * 409 if the listing changed since — content edited after review can
+   * never be approved silently.
+   */
+  readonly expectedUpdatedAt?: string;
+};
+
+/** Request body for the listing review endpoints. */
+function reviewBody(input: ReviewListingInput): Record<string, string | null> {
+  return {
+    reviewNote: input.reviewNote ?? null,
+    ...(input.expectedUpdatedAt ? { expectedUpdatedAt: input.expectedUpdatedAt } : {}),
+  };
+}
+
+/**
+ * `POST /api/listings/admin/:id/approve` — atomically `pending → approved`,
+ * recording who reviewed it and when.
+ */
+export async function approveAdminListing(
+  id: string,
+  input: ReviewListingInput = {}
+): Promise<Listing> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/listings/admin/${encodeURIComponent(id)}/approve`, {
+      method: "POST",
+      body: reviewBody(input),
+    })
+  );
+
+  if (typeof body.listing !== "object" || body.listing === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return body.listing as Listing;
+}
+
+/**
+ * `POST /api/listings/admin/:id/reject` — atomically `pending → rejected`.
+ * The note is stored on the review trail and shown to the seller.
+ */
+export async function rejectAdminListing(
+  id: string,
+  input: ReviewListingInput = {}
+): Promise<Listing> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/listings/admin/${encodeURIComponent(id)}/reject`, {
+      method: "POST",
+      body: reviewBody(input),
+    })
+  );
+
+  if (typeof body.listing !== "object" || body.listing === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return body.listing as Listing;
+}
+
+/* ------------------------------------------------------------------ *
+ * Admin — dashboard statistics
+ * ------------------------------------------------------------------ */
+
+/** Both moderation statuses, in lifecycle order. */
+const MODERATION_STATUSES = ["pending", "approved", "rejected"] as const;
+
+/** The three account roles. */
+const ACCOUNT_ROLES = ["buyer", "seller", "admin"] as const;
+
+export type AdminStats = {
+  /** Seller applications per moderation status. */
+  readonly applications: Record<SellerApplicationStatus, number>;
+  /** Listings per moderation status. */
+  readonly listings: Record<ListingStatus, number>;
+  /** Accounts per role (`role` missing on a document counts as `buyer`). */
+  readonly users: Record<UserRole, number>;
+};
+
+/** Validates one `{ status: count }` object; anything else is a 500. */
+function asCountRecord<T extends string>(value: unknown, keys: readonly T[]): Record<T, number> {
+  if (typeof value !== "object" || value === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  const source = value as Record<string, unknown>;
+  const counts = {} as Record<T, number>;
+
+  for (const key of keys) {
+    const count = source[key];
+    if (typeof count !== "number" || !Number.isFinite(count)) {
+      throw new ApiError(500, "The server returned an unexpected response.");
+    }
+    counts[key] = count;
+  }
+
+  return counts;
+}
+
+/**
+ * `GET /api/admin/stats` — aggregated counters for the dashboard overview:
+ * both queues by status and accounts by role. Admin-only; the counts come
+ * from MongoDB aggregations, so the payload stays small.
+ */
+export async function fetchAdminStats(signal?: AbortSignal): Promise<AdminStats> {
+  const body = expectSuccess(await requestJson(`${API_BASE}/api/admin/stats`, { signal }));
+
+  if (typeof body.stats !== "object" || body.stats === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  const stats = body.stats as { applications?: unknown; listings?: unknown; users?: unknown };
+
+  return {
+    applications: asCountRecord(stats.applications, MODERATION_STATUSES),
+    listings: asCountRecord(stats.listings, MODERATION_STATUSES),
+    users: asCountRecord(stats.users, ACCOUNT_ROLES),
+  };
 }

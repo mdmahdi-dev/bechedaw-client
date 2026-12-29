@@ -26,18 +26,19 @@ export function useSellerUser(): MeUser {
 }
 
 type SellerGateProps = {
-  /** `seller` additionally requires the seller role (dashboard + listing forms). */
-  readonly require?: "authenticated" | "seller";
+  /** `seller` requires the seller role, `admin` the admin role. */
+  readonly require?: "authenticated" | "seller" | "admin";
   readonly children: ReactNode;
 };
 
 /**
- * Client-side guard for the seller workflow.
+ * Client-side guard for the seller workflow and the admin dashboard.
  *
  * `GET /api/users/me` is the authority: 401 redirects to /login, a buyer
- * hitting a seller-only area gets an explanatory card instead. The server
- * enforces the same rules again on every mutation — this gate is UX only.
- * The resolved user is published through context (`useSellerUser`).
+ * hitting a seller-only area — or anyone but an admin hitting `/admin` —
+ * gets an explanatory card instead. The server enforces the same rules
+ * again on every mutation — this gate is UX only. The resolved user is
+ * published through context (`useSellerUser`).
  */
 export function SellerGate({ require = "seller", children }: SellerGateProps) {
   const router = useRouter();
@@ -110,21 +111,41 @@ export function SellerGate({ require = "seller", children }: SellerGateProps) {
 
   const { user } = state;
   const isSeller = user.role === "seller";
+  const isAdmin = user.role === "admin";
+
+  if (require === "admin" && !isAdmin) {
+    return (
+      <div className="rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
+        <h2 className="text-lg font-semibold text-zinc-900">Admin access required</h2>
+        <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-500">
+          {isSeller
+            ? "This area is for marketplace administrators. Manage your own listings from the seller dashboard instead."
+            : "This area is for marketplace administrators. If you think you should have access, ask the team to upgrade your account."}
+        </p>
+        <Link
+          href={isSeller ? "/sell/dashboard" : "/"}
+          className="mt-5 inline-flex h-10 items-center justify-center rounded-full bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-500/30"
+        >
+          {isSeller ? "Seller dashboard" : "Back to home"}
+        </Link>
+      </div>
+    );
+  }
 
   if (require === "seller" && !isSeller) {
     return (
       <div className="rounded-2xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center">
         <h2 className="text-lg font-semibold text-zinc-900">Seller privileges required</h2>
         <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-zinc-500">
-          {user.role === "admin"
-            ? "Admin accounts moderate listings from the admin queue, not the seller dashboard."
+          {isAdmin
+            ? "Admin accounts review seller applications and moderate listings from the admin dashboard, not the seller dashboard."
             : "Apply to become a seller first — it only takes a minute and your application is reviewed by our team."}
         </p>
         <Link
-          href="/sell"
+          href={isAdmin ? "/admin" : "/sell"}
           className="mt-5 inline-flex h-10 items-center justify-center rounded-full bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-500/30"
         >
-          {user.role === "admin" ? "Back to home" : "Apply to sell"}
+          {isAdmin ? "Open admin dashboard" : "Apply to sell"}
         </Link>
       </div>
     );

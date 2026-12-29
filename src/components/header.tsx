@@ -86,8 +86,8 @@ function AuthArea({ isMenuOpen, onNavigate }: AuthAreaProps) {
   }
 
   const role = data.user.role ?? "buyer";
-  const sellHref = role === "seller" || role === "admin" ? "/sell/dashboard" : "/sell";
-  const sellLabel = role === "buyer" ? "Sell" : "Dashboard";
+  const sellHref = role === "admin" ? "/admin" : role === "seller" ? "/sell/dashboard" : "/sell";
+  const sellLabel = role === "buyer" ? "Sell" : role === "admin" ? "Admin" : "Dashboard";
 
   async function handleSignOut() {
     if (isSigningOut) return;

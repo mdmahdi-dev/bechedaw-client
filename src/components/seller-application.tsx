@@ -428,6 +428,12 @@ export function SellerApplicationPanel() {
             Your account already has full privileges — seller applications are reviewed from the
             admin queue, so there&apos;s nothing to apply for here.
           </p>
+          <Link
+            href="/admin"
+            className="mt-4 inline-flex h-10 items-center justify-center rounded-full bg-emerald-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-500/30"
+          >
+            Open admin dashboard
+          </Link>
         </div>
       ) : pending ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 px-6 py-6">
