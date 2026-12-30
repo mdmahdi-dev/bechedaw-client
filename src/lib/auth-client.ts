@@ -1,5 +1,5 @@
 import { createAuthClient } from "better-auth/react";
-import { inferAdditionalFields } from "better-auth/client/plugins";
+import { inferAdditionalFields, jwtClient } from "better-auth/client/plugins";
 
 /**
  * Better Auth client for the Bechedaw frontend.
@@ -20,6 +20,7 @@ export const authClient = createAuthClient({
     credentials: "include",
   },
   plugins: [
+    jwtClient(),
     inferAdditionalFields({
       user: {
         role: {

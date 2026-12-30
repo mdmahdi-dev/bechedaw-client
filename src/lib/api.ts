@@ -12,6 +12,8 @@
  * `skip`/`limit` and "has more" is detected by requesting one extra row.
  */
 
+import { authClient } from "./auth-client";
+
 /** The ten product categories a listing may declare (mirrors LISTING_CATEGORIES). */
 export type ListingCategory =
   | "electronics"
@@ -146,6 +148,113 @@ export type UpdateListingInput = Partial<CreateListingInput>;
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
+/* ------------------------------------------------------------------ *
+ * In-memory JWT cache (never persisted to localStorage/sessionStorage)
+ * ------------------------------------------------------------------ */
+
+/** Refresh cached JWTs this long before their `exp` claim to avoid boundary 401s. */
+const TOKEN_EXPIRY_SKEW_MS = 30_000;
+/** Conservative fallback TTL if a token has no readable numeric `exp`. */
+const FALLBACK_TOKEN_TTL_MS = 60_000;
+
+type CachedJwt = {
+  readonly token: string;
+  readonly expiresAtMs: number;
+};
+
+let cachedJwt: CachedJwt | null = null;
+let inflightTokenPromise: Promise<string | null> | null = null;
+let tokenGeneration = 0;
+
+/**
+ * Clears the in-memory JWT cache and invalidates any in-flight token fetch.
+ * Call on sign-out, account switch, or authentication failures.
+ */
+export function clearAuthTokenCache(): void {
+  cachedJwt = null;
+  inflightTokenPromise = null;
+  tokenGeneration += 1;
+}
+
+/**
+ * Decodes the JWT `exp` claim strictly for client-side cache TTL scheduling.
+ * Authorization is never decided on the client — the backend verifies every
+ * token cryptographically against Better Auth's JWKS.
+ */
+function parseJwtExpiryMs(token: string): number | null {
+  const parts = token.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), "=");
+    const payload: unknown = JSON.parse(atob(padded));
+    if (
+      typeof payload === "object" &&
+      payload !== null &&
+      "exp" in payload &&
+      typeof payload.exp === "number" &&
+      Number.isFinite(payload.exp)
+    ) {
+      return payload.exp * 1000;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetches a fresh JWT via Better Auth's official `token()` endpoint and caches it safely in memory. */
+async function getAccessToken(): Promise<string | null> {
+  const now = Date.now();
+  if (cachedJwt !== null && cachedJwt.expiresAtMs > now + TOKEN_EXPIRY_SKEW_MS) {
+    return cachedJwt.token;
+  }
+
+  if (inflightTokenPromise !== null) {
+    return inflightTokenPromise;
+  }
+
+  const requestGeneration = tokenGeneration;
+
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const result = await authClient.token();
+      if (tokenGeneration !== requestGeneration) {
+        return null;
+      }
+
+      if (result.error || !result.data || typeof result.data.token !== "string") {
+        cachedJwt = null;
+        return null;
+      }
+
+      const token = result.data.token;
+      const expiryMs = parseJwtExpiryMs(token) ?? Date.now() + FALLBACK_TOKEN_TTL_MS;
+
+      if (expiryMs > Date.now() + TOKEN_EXPIRY_SKEW_MS) {
+        cachedJwt = { token, expiresAtMs: expiryMs };
+      } else {
+        cachedJwt = null;
+      }
+
+      return token;
+    } catch {
+      if (tokenGeneration === requestGeneration) {
+        cachedJwt = null;
+      }
+      return null;
+    } finally {
+      if (tokenGeneration === requestGeneration) {
+        inflightTokenPromise = null;
+      }
+    }
+  })();
+
+  inflightTokenPromise = promise;
+  return promise;
+}
+
 /** Non-2xx response, carrying the API's own `message` when it provides one. */
 export class ApiError extends Error {
   readonly status: number;
@@ -161,13 +270,22 @@ type RequestOptions = {
   readonly method?: string;
   readonly body?: unknown;
   readonly signal?: AbortSignal;
+  /** When true, fetches/attaches the Better Auth Bearer JWT alongside credentials. */
+  readonly auth?: boolean;
 };
 
 /** Performs a request and parses the JSON body, translating failures into ApiError. */
 async function requestJson(url: string, options: RequestOptions = {}): Promise<unknown> {
-  const { method = "GET", body, signal } = options;
+  const { method = "GET", body, signal, auth = false } = options;
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
+
+  if (auth) {
+    const token = await getAccessToken();
+    if (token !== null) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
 
   let response: Response;
   try {
@@ -184,6 +302,10 @@ async function requestJson(url: string, options: RequestOptions = {}): Promise<u
   }
 
   if (!response.ok) {
+    if (auth && response.status === 401) {
+      clearAuthTokenCache();
+    }
+
     let message = `The server responded with status ${response.status}.`;
     try {
       const parsed: unknown = await response.json();
@@ -290,9 +412,9 @@ export async function fetchListing(id: string, signal?: AbortSignal): Promise<Li
  * Current user
  * ------------------------------------------------------------------ */
 
-/** `GET /api/users/me` — 401 when the session cookie is missing/expired. */
+/** `GET /api/users/me` — 401 when the session/JWT is missing/expired. */
 export async function fetchMe(signal?: AbortSignal): Promise<MeUser> {
-  const body = expectSuccess(await requestJson(`${API_BASE}/api/users/me`, { signal }));
+  const body = expectSuccess(await requestJson(`${API_BASE}/api/users/me`, { signal, auth: true }));
 
   if (typeof body.user !== "object" || body.user === null) {
     throw new ApiError(500, "The server returned an unexpected response.");
@@ -313,6 +435,7 @@ export async function createSellerApplication(
     await requestJson(`${API_BASE}/api/seller-applications`, {
       method: "POST",
       body: input,
+      auth: true,
     })
   );
 
@@ -328,7 +451,7 @@ export async function fetchMySellerApplications(
   signal?: AbortSignal
 ): Promise<SellerApplication[]> {
   const body = expectSuccess(
-    await requestJson(`${API_BASE}/api/seller-applications/mine`, { signal })
+    await requestJson(`${API_BASE}/api/seller-applications/mine`, { signal, auth: true })
   );
 
   if (!Array.isArray(body.applications)) {
@@ -359,7 +482,7 @@ async function fetchPaged<T>(
   limit: number,
   signal?: AbortSignal
 ): Promise<Page<T>> {
-  const body = expectSuccess(await requestJson(url, { signal }));
+  const body = expectSuccess(await requestJson(url, { signal, auth: true }));
   const rows = body[arrayKey];
 
   if (!Array.isArray(rows)) {
@@ -415,6 +538,7 @@ export async function approveSellerApplication(
     await requestJson(`${API_BASE}/api/seller-applications/${encodeURIComponent(id)}/approve`, {
       method: "POST",
       body: { reviewNote: reviewNote ?? null },
+      auth: true,
     })
   );
 
@@ -438,6 +562,7 @@ export async function rejectSellerApplication(
     await requestJson(`${API_BASE}/api/seller-applications/${encodeURIComponent(id)}/reject`, {
       method: "POST",
       body: { reviewNote: reviewNote ?? null },
+      auth: true,
     })
   );
 
@@ -455,7 +580,7 @@ export async function rejectSellerApplication(
 /** `POST /api/listings` — seller role required; the listing starts `pending`. */
 export async function createListing(input: CreateListingInput): Promise<Listing> {
   const body = expectSuccess(
-    await requestJson(`${API_BASE}/api/listings`, { method: "POST", body: input })
+    await requestJson(`${API_BASE}/api/listings`, { method: "POST", body: input, auth: true })
   );
 
   if (typeof body.listing !== "object" || body.listing === null) {
@@ -488,7 +613,7 @@ export async function fetchMyListings(
   params.set("skip", String(query.skip));
 
   const body = expectSuccess(
-    await requestJson(`${API_BASE}/api/listings/mine?${params.toString()}`, { signal })
+    await requestJson(`${API_BASE}/api/listings/mine?${params.toString()}`, { signal, auth: true })
   );
 
   if (!Array.isArray(body.listings)) {
@@ -513,6 +638,7 @@ export async function updateListing(id: string, patch: UpdateListingInput): Prom
     await requestJson(`${API_BASE}/api/listings/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: patch,
+      auth: true,
     })
   );
 
@@ -527,6 +653,7 @@ export async function updateListing(id: string, patch: UpdateListingInput): Prom
 export async function deleteListing(id: string): Promise<void> {
   await requestJson(`${API_BASE}/api/listings/${encodeURIComponent(id)}`, {
     method: "DELETE",
+    auth: true,
   });
 }
 
@@ -596,6 +723,7 @@ export async function approveAdminListing(
     await requestJson(`${API_BASE}/api/listings/admin/${encodeURIComponent(id)}/approve`, {
       method: "POST",
       body: reviewBody(input),
+      auth: true,
     })
   );
 
@@ -618,6 +746,7 @@ export async function rejectAdminListing(
     await requestJson(`${API_BASE}/api/listings/admin/${encodeURIComponent(id)}/reject`, {
       method: "POST",
       body: reviewBody(input),
+      auth: true,
     })
   );
 
@@ -673,7 +802,9 @@ function asCountRecord<T extends string>(value: unknown, keys: readonly T[]): Re
  * from MongoDB aggregations, so the payload stays small.
  */
 export async function fetchAdminStats(signal?: AbortSignal): Promise<AdminStats> {
-  const body = expectSuccess(await requestJson(`${API_BASE}/api/admin/stats`, { signal }));
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/admin/stats`, { signal, auth: true })
+  );
 
   if (typeof body.stats !== "object" || body.stats === null) {
     throw new ApiError(500, "The server returned an unexpected response.");

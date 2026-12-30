@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { clearAuthTokenCache } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
 
 export type AuthMode = "register" | "login";
@@ -215,6 +216,7 @@ export function AuthForm({ mode }: AuthFormProps) {
         return;
       }
 
+      clearAuthTokenCache();
       router.push("/");
       router.refresh();
     } catch {

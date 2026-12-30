@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { clearAuthTokenCache } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
 import { Logo } from "./logo";
 import { MenuIcon, SearchIcon, XIcon } from "./icons";
@@ -93,10 +94,12 @@ function AuthArea({ isMenuOpen, onNavigate }: AuthAreaProps) {
     if (isSigningOut) return;
     setIsSigningOut(true);
     try {
+      clearAuthTokenCache();
       await authClient.signOut();
       router.push("/");
       router.refresh();
     } finally {
+      clearAuthTokenCache();
       setIsSigningOut(false);
     }
   }
