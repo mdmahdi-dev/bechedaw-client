@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ApiError,
   approveAdminListing,
@@ -70,6 +70,7 @@ function parseStatus(raw: string | null): ListingStatus | "all" {
  */
 export function AdminListings() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const status = parseStatus(searchParams.get("status"));
@@ -134,9 +135,11 @@ export function AdminListings() {
         else params.set(key, value);
       }
       const query = params.toString();
-      router.replace(query ? `/admin?${query}` : "/admin");
+      // Preserves whichever route mounts this queue (`/admin` or
+      // `/dashboard/admin`).
+      router.replace(query ? `${pathname}?${query}` : pathname);
     },
-    [router, searchParams]
+    [pathname, router, searchParams]
   );
 
   async function handleReview(note: string) {

@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { clearAuthTokenCache } from "@/lib/api";
+import { clearAuthTokenCache, fetchMe } from "@/lib/api";
 import { authClient } from "@/lib/auth-client";
+import { dashboardHomeForRole } from "@/lib/routes";
 
 export type AuthMode = "register" | "login";
 
@@ -69,6 +70,23 @@ function describeServerError(status: number, message: string | undefined): strin
     return "Please check your details and try again.";
   }
   return "Something went wrong. Please try again.";
+}
+
+/**
+ * Resolves where a freshly signed-in account should land.
+ *
+ * The destination is derived exclusively from the server-verified role on
+ * `GET /api/users/me` — never from a form field, query parameter, or the
+ * session payload the client happens to hold. If the verified role can't
+ * be read, the public home is the safe fallback (no dashboard is guessed).
+ */
+async function resolvePostLoginDestination(): Promise<string> {
+  try {
+    const me = await fetchMe();
+    return dashboardHomeForRole(me.role);
+  } catch {
+    return "/";
+  }
 }
 
 function TextField({
@@ -217,7 +235,11 @@ export function AuthForm({ mode }: AuthFormProps) {
       }
 
       clearAuthTokenCache();
-      router.push("/");
+      // Sign-in succeeded: ask the API for the verified role, then route
+      // to that role's dashboard (buyer → /dashboard/user, seller →
+      // /dashboard/seller, admin → /dashboard/admin).
+      const destination = await resolvePostLoginDestination();
+      router.push(destination);
       router.refresh();
     } catch {
       setFormError("Unable to reach the server. Please check your connection and try again.");

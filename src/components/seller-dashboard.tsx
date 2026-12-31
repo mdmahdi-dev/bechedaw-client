@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ApiError,
   deleteListing,
@@ -57,6 +57,7 @@ function parseFilter(raw: string | null): StatusFilter {
 export function SellerDashboard() {
   const { name: userName } = useSellerUser();
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const status = parseFilter(searchParams.get("status"));
@@ -111,12 +112,14 @@ export function SellerDashboard() {
       const params = new URLSearchParams(searchParams.toString());
       params.delete("notice");
       const query = params.toString();
-      router.replace(query ? `/sell/dashboard?${query}` : "/sell/dashboard");
+      // Preserves whichever route mounts this dashboard (`/sell/dashboard`
+      // or `/dashboard/seller`).
+      router.replace(query ? `${pathname}?${query}` : pathname);
     }, 6000);
     return () => {
       if (dismissTimer.current) clearTimeout(dismissTimer.current);
     };
-  }, [notice, router, searchParams]);
+  }, [notice, pathname, router, searchParams]);
 
   const setParams = useCallback(
     (changes: Record<string, string | null>) => {
@@ -126,9 +129,9 @@ export function SellerDashboard() {
         else params.set(key, value);
       }
       const query = params.toString();
-      router.replace(query ? `/sell/dashboard?${query}` : "/sell/dashboard");
+      router.replace(query ? `${pathname}?${query}` : pathname);
     },
-    [router, searchParams]
+    [pathname, router, searchParams]
   );
 
   async function handleDelete(listing: Listing) {

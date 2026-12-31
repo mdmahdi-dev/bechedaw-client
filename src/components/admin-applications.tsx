@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ApiError,
   approveSellerApplication,
@@ -72,6 +72,7 @@ function parseStatus(raw: string | null): StatusFilter {
  */
 export function AdminApplications() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const status = parseStatus(searchParams.get("status"));
@@ -136,9 +137,9 @@ export function AdminApplications() {
         else params.set(key, value);
       }
       const query = params.toString();
-      router.replace(query ? `/admin?${query}` : "/admin");
+      router.replace(query ? `${pathname}?${query}` : pathname);
     },
-    [router, searchParams]
+    [pathname, router, searchParams]
   );
 
   async function handleReview(note: string) {

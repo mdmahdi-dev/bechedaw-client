@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useSellerUser } from "@/components/seller-gate";
 import { AdminStatsPanel } from "@/components/admin-stats";
 import { AdminApplications } from "@/components/admin-applications";
@@ -30,13 +30,15 @@ function parseTab(raw: string | null): Tab {
 export function AdminDashboard() {
   const { name: userName } = useSellerUser();
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const tab = parseTab(searchParams.get("tab"));
 
   /**
    * Replaces the URL with exactly `tab` + optional `status`, dropping
-   * `page` and any other queue state that no longer applies.
+   * `page` and any other queue state that no longer applies. Preserves
+   * whichever route mounts this dashboard (`/admin` or `/dashboard/admin`).
    */
   const navigate = useCallback(
     (nextTab: Tab, status?: string) => {
@@ -44,9 +46,9 @@ export function AdminDashboard() {
       if (nextTab !== "overview") params.set("tab", nextTab);
       if (status) params.set("status", status);
       const query = params.toString();
-      router.replace(query ? `/admin?${query}` : "/admin");
+      router.replace(query ? `${pathname}?${query}` : pathname);
     },
-    [router]
+    [pathname, router]
   );
 
   return (
