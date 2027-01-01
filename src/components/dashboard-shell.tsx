@@ -43,6 +43,7 @@ function navItemsForRole(role: UserRole | null): NavItem[] {
     items.push({ href: "/dashboard/user/become-seller", label: "Become a seller", icon: Store });
   } else if (role === "seller") {
     items.push({ href: "/sell/dashboard", label: "My Listings", icon: ShoppingBag });
+    items.push({ href: "/dashboard/seller/sales", label: "My Sales", icon: Package });
   }
 
   items.push({ href: "/dashboard/user/profile", label: "Profile settings", icon: Settings });

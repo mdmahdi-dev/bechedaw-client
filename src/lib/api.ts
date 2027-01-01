@@ -469,6 +469,28 @@ export type Order = {
   readonly updatedAt: string;
 };
 
+export type SellerSalesOrder = Order & {
+  readonly buyer: {
+    readonly name: string;
+    readonly email: string;
+  };
+};
+
+export type SellerSalesSummary = {
+  readonly totalListings: number;
+  readonly totalOrders: number;
+  readonly totalRevenueCents: number;
+  readonly pendingShipments: number;
+};
+
+export type SellerSalesPage = Page<SellerSalesOrder> & {
+  readonly summary: SellerSalesSummary;
+};
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 export type MyOrdersQuery = {
   /** Empty string (or omitted) returns every status. */
   readonly status?: OrderStatus | "";
@@ -519,6 +541,71 @@ export async function fetchMyOrders(
     query.limit,
     signal
   );
+}
+
+/** Seller-owned orders and account summary. Seller identity comes from auth, not this query. */
+export async function fetchSellerSales(
+  query: { readonly limit: number; readonly skip: number },
+  signal?: AbortSignal
+): Promise<SellerSalesPage> {
+  const params = new URLSearchParams();
+  params.set("limit", String(Math.min(query.limit + 1, 100)));
+  params.set("skip", String(query.skip));
+
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/orders/sales?${params.toString()}`, {
+      signal,
+      auth: true,
+    })
+  );
+
+  if (!Array.isArray(body.orders) || typeof body.summary !== "object" || body.summary === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  const summary = body.summary as Record<string, unknown>;
+  if (
+    !isNonNegativeSafeInteger(summary.totalListings) ||
+    !isNonNegativeSafeInteger(summary.totalOrders) ||
+    !isNonNegativeSafeInteger(summary.totalRevenueCents) ||
+    !isNonNegativeSafeInteger(summary.pendingShipments)
+  ) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  const orders = body.orders as SellerSalesOrder[];
+  const hasMore = orders.length > query.limit;
+
+  return {
+    items: hasMore ? orders.slice(0, query.limit) : orders,
+    hasMore,
+    summary: {
+      totalListings: summary.totalListings,
+      totalOrders: summary.totalOrders,
+      totalRevenueCents: summary.totalRevenueCents,
+      pendingShipments: summary.pendingShipments,
+    },
+  };
+}
+
+/** Sellers may only advance fulfillment; payment state is never sent to this endpoint. */
+export async function updateSellerOrderStatus(
+  orderId: string,
+  status: "shipped" | "delivered"
+): Promise<Order> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/orders/${encodeURIComponent(orderId)}/status`, {
+      method: "PATCH",
+      body: { status },
+      auth: true,
+    })
+  );
+
+  if (typeof body.order !== "object" || body.order === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return body.order as Order;
 }
 
 /**
