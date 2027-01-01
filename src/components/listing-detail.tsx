@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { Listing } from "@/lib/api";
+import { useRouter } from "next/navigation";
+import { ApiError, createOrder, startCheckout, type Listing } from "@/lib/api";
+import { authClient } from "@/lib/auth-client";
 import {
   categoryLabel,
   categoryVisuals,
@@ -15,6 +17,147 @@ import { ArrowRightIcon, ClockIcon, MapPinIcon } from "./icons";
 type ListingDetailProps = {
   readonly listing: Listing;
 };
+
+/** Where the purchase button currently is in its two-step flow. */
+type BuyPhase = "idle" | "ordering" | "redirecting";
+
+/**
+ * Primary action for one listing: place the order, then hand off to Stripe.
+ *
+ * The client never decides anything security-relevant — `POST /api/orders`
+ * resolves the buyer from the verified session and the seller and the price
+ * from the approved listing document, and `POST /api/orders/:id/checkout`
+ * re-checks ownership and that the order is still pending. This component
+ * only reports what the API said.
+ */
+function BuyPanel({ listing }: { readonly listing: Listing }) {
+  const router = useRouter();
+  const { data: session, isPending } = authClient.useSession();
+  const [phase, setPhase] = useState<BuyPhase>("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [createdOrderId, setCreatedOrderId] = useState<string | null>(null);
+
+  const userId = session?.user?.id;
+  const isOwner = userId !== undefined && userId === listing.sellerId;
+
+  async function handleBuy(): Promise<void> {
+    if (phase !== "idle") return;
+    setError(null);
+    setPhase("ordering");
+
+    // Which of the two calls failed decides the copy the buyer sees.
+    let step: "order" | "checkout" = "order";
+
+    try {
+      const order = await createOrder(listing.id);
+      setCreatedOrderId(order.id);
+
+      step = "checkout";
+      const { checkoutUrl } = await startCheckout(order.id);
+      window.location.assign(checkoutUrl);
+    } catch (reason) {
+      setPhase("idle");
+
+      if (reason instanceof ApiError && reason.status === 401) {
+        router.push("/login");
+        return;
+      }
+
+      if (step === "order") {
+        setError(
+          reason instanceof ApiError
+            ? reason.message
+            : "Unable to place your order right now. Please try again."
+        );
+        return;
+      }
+
+      setError(
+        "Your order was created, but Stripe checkout could not be opened. " +
+          "Resume it any time from My Orders."
+      );
+    }
+  }
+
+  if (isPending) {
+    return (
+      <div
+        aria-hidden="true"
+        className="h-11 w-52 animate-pulse rounded-full bg-zinc-200"
+      />
+    );
+  }
+
+  const buttonClass =
+    "inline-flex h-11 items-center justify-center gap-2 rounded-full bg-emerald-600 px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-60";
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-3">
+        {isOwner ? (
+          <Link
+            href="/sell/dashboard"
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-6 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50"
+          >
+            Manage this listing
+          </Link>
+        ) : !session ? (
+          <Link href="/login" className={buttonClass}>
+            Sign in to buy
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={handleBuy}
+            disabled={phase !== "idle"}
+            className={buttonClass}
+          >
+            {phase === "ordering"
+              ? "Placing your order…"
+              : phase === "redirecting"
+                ? "Opening Stripe…"
+                : `Buy with Stripe — ${formatPrice(listing.price)}`}
+          </button>
+        )}
+
+        {!isOwner && (
+          <Link
+            href="/dashboard/user/orders"
+            className="text-sm font-semibold text-emerald-600 transition hover:text-emerald-700"
+          >
+            View my orders
+          </Link>
+        )}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="mt-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p>{error}</p>
+            {createdOrderId && (
+              <Link
+                href="/dashboard/user/orders"
+                className="text-xs font-semibold underline-offset-2 hover:underline"
+              >
+                Open My orders
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!isOwner && (
+        <p className="mt-3 text-xs leading-5 text-zinc-500">
+          Payment is handled securely by Stripe. The price is locked in when
+          you place the order.
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * Full view for a single listing: photo gallery (with a category-gradient
@@ -154,10 +297,14 @@ export function ListingDetail({ listing }: ListingDetailProps) {
             ))}
           </dl>
 
-          <div className="mt-6 flex flex-wrap gap-3">
+          <div className="mt-6">
+            <BuyPanel listing={listing} />
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-3">
             <Link
               href="/listings"
-              className="inline-flex h-11 items-center gap-2 rounded-full bg-emerald-600 px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 focus:outline-none focus:ring-4 focus:ring-emerald-500/30"
+              className="inline-flex h-11 items-center gap-2 rounded-full border border-zinc-200 bg-white px-6 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-50"
             >
               <ArrowRightIcon className="h-4 w-4 rotate-180" />
               Back to listings

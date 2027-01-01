@@ -1,6 +1,3 @@
-import type { ComponentType } from "react";
-import type { CategoryIcon } from "@/lib/mock-data";
-
 export type IconProps = {
   readonly className?: string;
 };
@@ -155,16 +152,6 @@ export function SmartphoneIcon({ className }: IconProps) {
   );
 }
 
-export function SofaIcon({ className }: IconProps) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} {...baseSvgProps}>
-      <path d="M5 11V7.5A2.5 2.5 0 0 1 7.5 5h9A2.5 2.5 0 0 1 19 7.5V11" />
-      <path d="M3 13.5A1.5 1.5 0 0 1 4.5 12h15a1.5 1.5 0 0 1 1.5 1.5V18H3v-4.5Z" />
-      <path d="M5 18v1.5M19 18v1.5" />
-    </svg>
-  );
-}
-
 export function CarIcon({ className }: IconProps) {
   return (
     <svg viewBox="0 0 24 24" className={className} {...baseSvgProps}>
@@ -224,14 +211,3 @@ export function GamepadIcon({ className }: IconProps) {
     </svg>
   );
 }
-
-export const categoryIcons: Record<CategoryIcon, ComponentType<IconProps>> = {
-  electronics: SmartphoneIcon,
-  furniture: SofaIcon,
-  vehicles: CarIcon,
-  fashion: ShirtIcon,
-  home: HomeIcon,
-  sports: DumbbellIcon,
-  books: BookIcon,
-  gaming: GamepadIcon,
-};

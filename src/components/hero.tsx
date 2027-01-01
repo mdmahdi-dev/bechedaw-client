@@ -3,12 +3,6 @@ import { SearchIcon, SparklesIcon } from "./icons";
 
 const quickSearches: readonly string[] = ["iPhone", "Sofa", "Bike", "PS5", "Camera"];
 
-const stats: readonly { readonly value: string; readonly label: string }[] = [
-  { value: "12,500+", label: "Live listings" },
-  { value: "8,400+", label: "Community members" },
-  { value: "4.9/5", label: "Average seller rating" },
-];
-
 export function Hero() {
   return (
     <section className="relative overflow-hidden bg-white">
@@ -22,7 +16,7 @@ export function Hero() {
         <div className="mx-auto max-w-3xl text-center">
           <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-4 py-1.5 text-xs font-medium text-emerald-700">
             <SparklesIcon className="h-3.5 w-3.5" />
-            Now open — join 8,400+ neighbors
+            A marketplace for your community
           </span>
 
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-zinc-900 sm:text-5xl lg:text-6xl lg:leading-[1.1]">
@@ -72,19 +66,6 @@ export function Hero() {
           </div>
         </div>
 
-        <dl className="mx-auto mt-14 grid max-w-2xl grid-cols-3 divide-x divide-zinc-200 rounded-2xl border border-zinc-200/70 bg-white/70 py-6 shadow-sm backdrop-blur">
-          {stats.map((stat) => (
-            <div key={stat.label} className="px-4 text-center">
-              <dt className="sr-only">{stat.label}</dt>
-              <dd>
-                <span className="block text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">
-                  {stat.value}
-                </span>
-                <span className="mt-1 block text-xs text-zinc-500 sm:text-sm">{stat.label}</span>
-              </dd>
-            </div>
-          ))}
-        </dl>
       </div>
     </section>
   );

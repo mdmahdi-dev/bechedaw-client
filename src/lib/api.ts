@@ -424,6 +424,130 @@ export async function fetchMe(signal?: AbortSignal): Promise<MeUser> {
 }
 
 /* ------------------------------------------------------------------ *
+ * Orders and Stripe checkout
+ * ------------------------------------------------------------------ */
+
+/** Every state an order can be in (mirrors the server's ORDER_STATUSES). */
+export type OrderStatus =
+  | "pending"
+  | "paid"
+  | "shipped"
+  | "delivered"
+  | "payment_failed"
+  | "cancelled"
+  | "refunded";
+
+/**
+ * The listing as it looked when the order was placed. Listings stay editable
+ * after a sale, so an order always reads back through this snapshot.
+ */
+export type OrderListingSnapshot = {
+  readonly title: string;
+  readonly images: readonly string[];
+  readonly location: string;
+  /** Plain dollars, exactly as the listing priced it. */
+  readonly price: number;
+};
+
+/** As returned by the order endpoints. */
+export type Order = {
+  readonly id: string;
+  readonly buyerId: string;
+  readonly sellerId: string;
+  readonly listingId: string;
+  readonly listingSnapshot: OrderListingSnapshot;
+  /** Plain dollars. */
+  readonly amount: number;
+  /** The same amount in cents — what Stripe actually charges. */
+  readonly amountCents: number;
+  readonly currency: string;
+  readonly status: OrderStatus;
+  readonly stripeSessionId: string | null;
+  readonly paidAt: string | null;
+  readonly cancelledAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+};
+
+export type MyOrdersQuery = {
+  /** Empty string (or omitted) returns every status. */
+  readonly status?: OrderStatus | "";
+  /** Rows per page; one extra row is probed internally to detect a next page. */
+  readonly limit: number;
+  readonly skip: number;
+};
+
+/**
+ * `POST /api/orders` — body is exactly `{ listingId }`; the buyer, the seller
+ * and the price are all resolved server-side from the verified session and
+ * the approved listing, so nothing in the body can be tampered with.
+ */
+export async function createOrder(listingId: string): Promise<Order> {
+  const body = expectSuccess(
+    await requestJson(`${API_BASE}/api/orders`, {
+      method: "POST",
+      body: { listingId },
+      auth: true,
+    })
+  );
+
+  if (typeof body.order !== "object" || body.order === null) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return body.order as Order;
+}
+
+/**
+ * `GET /api/orders/mine` — the caller's own purchases, newest first. The
+ * endpoint reports no total count, so one extra row is probed to detect a
+ * next page (same convention as the browse and admin queues).
+ */
+export async function fetchMyOrders(
+  query: MyOrdersQuery,
+  signal?: AbortSignal
+): Promise<Page<Order>> {
+  const params = new URLSearchParams();
+  if (query.status) params.set("status", query.status);
+  // The API caps `limit` at 100 — a 100-row page can't probe further.
+  params.set("limit", String(Math.min(query.limit + 1, 100)));
+  params.set("skip", String(query.skip));
+
+  return fetchPaged<Order>(
+    `${API_BASE}/api/orders/mine?${params.toString()}`,
+    "orders",
+    query.limit,
+    signal
+  );
+}
+
+/**
+ * `POST /api/orders/:id/checkout` — creates (or reuses) the Stripe Checkout
+ * Session for a *pending* order and hands back the URL to redirect the buyer
+ * to. The amount always comes from the saved server-side order.
+ */
+export async function startCheckout(orderId: string): Promise<{
+  readonly checkoutUrl: string;
+  readonly sessionId: string;
+}> {
+  const body = expectSuccess(
+    await requestJson(
+      `${API_BASE}/api/orders/${encodeURIComponent(orderId)}/checkout`,
+      { method: "POST", body: {}, auth: true }
+    )
+  );
+
+  if (typeof body.checkoutUrl !== "string" || body.checkoutUrl.length === 0) {
+    throw new ApiError(500, "The server returned an unexpected response.");
+  }
+
+  return {
+    checkoutUrl: body.checkoutUrl,
+    sessionId: typeof body.sessionId === "string" ? body.sessionId : "",
+  };
+}
+
+/* ------------------------------------------------------------------ *
  * Seller applications
  * ------------------------------------------------------------------ */
 
@@ -478,7 +602,7 @@ export type Page<T> = {
  */
 async function fetchPaged<T>(
   url: string,
-  arrayKey: "listings" | "applications",
+  arrayKey: "listings" | "applications" | "orders",
   limit: number,
   signal?: AbortSignal
 ): Promise<Page<T>> {
